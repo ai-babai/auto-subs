@@ -2,7 +2,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
 import json
+from math import floor
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tarfile
@@ -10,10 +12,33 @@ import wave
 
 root = Path.cwd()
 plan = json.loads(Path(__file__).with_name("fleurs-recipe.json").read_text())
-ffmpeg, = sys.argv[1:2]
-archives = Path(sys.argv[2]) if len(sys.argv) == 3 else root / "public-fleurs"
+archives = Path(sys.argv[1]) if len(sys.argv) == 2 else root / "public-fleurs"
 archives.mkdir(exist_ok=True)
 curl = "curl.exe" if sys.platform == "win32" else "curl"
+
+
+def locked_pcm16(source):
+    assert source[:4] == b"RIFF" and source[8:12] == b"WAVE"
+    position = 12
+    audio = None
+    fmt = None
+    while position + 8 <= len(source):
+        name, size = struct.unpack_from("<4sI", source, position)
+        start = position + 8
+        payload = memoryview(source)[start : start + size]
+        assert len(payload) == size
+        if name == b"fmt ":
+            fmt = struct.unpack_from("<HHIIHH", payload)
+        elif name == b"data":
+            audio = payload
+        position = start + size + (size % 2)
+    assert fmt == (3, 1, 16000, 64000, 4, 32) and audio is not None
+    # Match the original restricted float-to-PCM transform across CPU architectures.
+    pcm = bytearray(len(audio) // 2)
+    for index, (sample,) in enumerate(struct.iter_unpack("<f", audio)):
+        value = max(-32768, min(32767, floor(sample * 32768 + 0.5)))
+        struct.pack_into("<h", pcm, index * 2, value)
+    return pcm
 
 
 def decode_country(item):
@@ -33,10 +58,7 @@ def decode_country(item):
                 continue
             key = names[name]
             payload = archive.extractfile(member).read()
-            pcm = subprocess.run([ffmpeg, "-nostdin", "-loglevel", "error", "-threads", "1",
-                                  "-filter_threads", "1", "-i", "pipe:0", "-map", "0:a:0",
-                                  "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"],
-                                 check=True, input=payload, stdout=subprocess.PIPE).stdout
+            pcm = locked_pcm16(payload)
             assert sha256(pcm).hexdigest() == plan["raw_pcm_hashes"][key], key
             clips[key] = pcm
             if len(clips) == len(names):

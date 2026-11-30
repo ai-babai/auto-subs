@@ -38,7 +38,7 @@ jobs:
           if ((Get-Content perf/evidence/source.txt)[0] -ne '359d7d33167e593b1121e73ae7e1297858c48d29') {throw 'Unexpected source'}
           python -c "import lzma,pathlib; pathlib.Path('baseline/portable/autosubs.exe').write_bytes(lzma.decompress(pathlib.Path('perf/autosubs.exe.xz').read_bytes()))"
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-          python .github/qa1095/rebuild-fleurs.py (Resolve-Path baseline/portable/ffmpeg.exe).Path |
+          python .github/qa1095/rebuild-fleurs.py |
             Tee-Object evidence/fixture-proof.json
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
       - name: Native Windows short public SRT
