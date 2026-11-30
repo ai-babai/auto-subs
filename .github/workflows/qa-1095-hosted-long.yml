@@ -8,7 +8,7 @@ permissions:
 jobs:
   long:
     runs-on: windows-2025
-    timeout-minutes: 65
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,27 +34,40 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force evidence | Out-Null
           Copy-Item .github/qa1095/ATTRIBUTION.md evidence/ATTRIBUTION.md
-          Copy-Item perf/evidence/source.txt evidence/build-source.txt
+          Copy-Item baseline/evidence/source.txt evidence/baseline-build-source.txt
+          Copy-Item perf/evidence/source.txt evidence/candidate-build-source.txt
+          if ((Get-Content baseline/evidence/source.txt)[0] -ne '5bac62c731780989c4ebc4e138fa0515716a2a9d') {throw 'Unexpected baseline source'}
           if ((Get-Content perf/evidence/source.txt)[0] -ne '359d7d33167e593b1121e73ae7e1297858c48d29') {throw 'Unexpected source'}
-          python -c "import lzma,pathlib; pathlib.Path('baseline/portable/autosubs.exe').write_bytes(lzma.decompress(pathlib.Path('perf/autosubs.exe.xz').read_bytes()))"
-          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           python .github/qa1095/rebuild-fleurs.py |
             Tee-Object evidence/fixture-proof.json
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
-      - name: Native Windows short public SRT
+      - name: Baseline warm-up on public RU/EN
         shell: pwsh
-        run: ./.github/qa1095/hosted-run.ps1 -Case short
-      - name: Native Windows long public SRT
-        if: steps.fixture.outcome == 'success' && !cancelled()
+        run: ./.github/qa1095/hosted-run.ps1 -Case short -Revision baseline
+      - name: Baseline long SRT on exact WAV
         shell: pwsh
-        run: ./.github/qa1095/hosted-run.ps1 -Case long
-      - name: Compare SRT and keep bounded evidence
+        run: ./.github/qa1095/hosted-run.ps1 -Case long -Revision baseline
+      - name: Select verified candidate binary
         shell: pwsh
-        run: python .github/qa1095/hosted-compare.py
+        run: |
+          python -c "import lzma,pathlib; pathlib.Path('baseline/portable/autosubs.exe').write_bytes(lzma.decompress(pathlib.Path('perf/autosubs.exe.xz').read_bytes()))"
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Candidate warm-up on public RU/EN
+        shell: pwsh
+        run: ./.github/qa1095/hosted-run.ps1 -Case short -Revision candidate
+      - name: Candidate long SRT on exact WAV
+        shell: pwsh
+        run: ./.github/qa1095/hosted-run.ps1 -Case long -Revision candidate
+      - name: Verify actual FFmpeg PCM and model cache
+        shell: pwsh
+        run: ./.github/qa1095/audit-inputs.ps1
+      - name: Verify SRT order and compare exact digests in runner
+        shell: pwsh
+        run: python -X utf8 .github/qa1095/hosted-compare.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: autosubs-1095-hosted-long-receipts
+          name: autosubs-1095-hosted-ab-receipts
           path: evidence/
           if-no-files-found: warn
           retention-days: 3
