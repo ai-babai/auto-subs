@@ -1,0 +1,60 @@
+name: AutoSubs 1095 independent native Windows long smoke
+on:
+  push:
+    branches: [qa/1095-windows-hosted-long-359d7d3]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  long:
+    runs-on: windows-2025
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: autosubs-1095-native-windows
+          path: baseline
+          run-id: 46397942475
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: autosubs-1095-perf-windows
+          path: perf
+          run-id: 46402590786
+          github-token: ${{ github.token }}
+      - name: Verify source and reconstruct official FLEURS WAV
+        id: fixture
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          Copy-Item .github/qa1095/ATTRIBUTION.md evidence/ATTRIBUTION.md
+          Copy-Item perf/evidence/source.txt evidence/build-source.txt
+          if ((Get-Content perf/evidence/source.txt)[0] -ne '359d7d33167e593b1121e73ae7e1297858c48d29') {throw 'Unexpected source'}
+          python -c "import lzma,pathlib; pathlib.Path('baseline/portable/autosubs.exe').write_bytes(lzma.decompress(pathlib.Path('perf/autosubs.exe.xz').read_bytes()))"
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          python .github/qa1095/rebuild-fleurs.py (Resolve-Path baseline/portable/ffmpeg.exe).Path |
+            Tee-Object evidence/fixture-proof.json
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Native Windows short public SRT
+        shell: pwsh
+        run: ./.github/qa1095/hosted-run.ps1 -Case short
+      - name: Native Windows long public SRT
+        if: steps.fixture.outcome == 'success' && !cancelled()
+        shell: pwsh
+        run: ./.github/qa1095/hosted-run.ps1 -Case long
+      - name: Compare SRT and keep bounded evidence
+        shell: pwsh
+        run: python .github/qa1095/hosted-compare.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: autosubs-1095-hosted-long-receipts
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 3
